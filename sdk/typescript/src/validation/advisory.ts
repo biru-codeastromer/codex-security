@@ -820,7 +820,7 @@ function githubRange(
   // GitHub uses >= 0 for all versions, including Go pseudo-versions.
   const first = exact ?? lower;
   const start = first && bounds.get(">=") !== "0" ? boundary(first) : undefined;
-  const end = upper && boundary(upper);
+  const end = exact ? start : upper && boundary(upper);
   if (start && end) {
     const order = compare(start, end);
     if (
@@ -833,12 +833,11 @@ function githubRange(
   if (start) {
     const order = compare(version, start);
     if (order === undefined) return;
-    if (exact ? order !== 0 : order < 0 || (order === 0 && bounds.has(">")))
-      return false;
+    if (order < 0 || (order === 0 && bounds.has(">"))) return false;
   }
   const order = end ? compare(version, end) : -1;
   if (order === undefined) return;
-  const affected = order < 0 || (order === 0 && bounds.has("<="));
+  const affected = order < 0 || (order === 0 && !bounds.has("<"));
   if (patched) {
     // Do not clear a release in the gap between a reported upper bound
     // and the first fix, or assert that a reported fix is vulnerable.

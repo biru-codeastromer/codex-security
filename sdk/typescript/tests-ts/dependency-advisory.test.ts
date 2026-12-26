@@ -861,6 +861,12 @@ test("conflicting affected and patched versions cannot clear a release", () => {
   expect(check("3.3.2")).toBeUndefined();
   expect(check("3.3.2", githubRange("rust", "= 3.3.2"))).toBe(true);
   expect(check("3.3.3")).toBe(false);
+  const exact = githubRange("rust", "= 3.3.1", "3.3.3");
+  expect(
+    ["3.3.0", "3.3.1", "3.3.2", "3.3.3"].map((version) =>
+      affectedByFrozenVersion(pkg, version, [exact]),
+    ),
+  ).toEqual([false, true, undefined, false]);
   expect(
     check("4.0.0", githubRange("rust", "<= 4.0.1", "4.0.0")),
   ).toBeUndefined();
