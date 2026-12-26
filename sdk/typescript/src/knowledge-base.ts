@@ -362,29 +362,63 @@ async function extractPdf(
   }
 }
 
-async function readDocxPart(
+const DOCX_DOCUMENT_RELATIONSHIPS = new Set([
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+  "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
+]);
+
+// Word can save the document as another part, such as word/document2.xml.
+function docxDocumentPart(path: string, relationships: Buffer) {
+  const targets: string[] = [];
+  const parser = new SaxesParser();
+  parser.on("opentag", ({ name, attributes }) => {
+    if (
+      name.slice(name.lastIndexOf(":") + 1) === "Relationship" &&
+      DOCX_DOCUMENT_RELATIONSHIPS.has(attributes["Type"] ?? "")
+    )
+      targets.push(attributes["Target"] ?? "");
+  });
+  parser
+    .write(decodeText(path, relationships, xmlEncoding(relationships)))
+    .close();
+  if (targets.length > 1) throw new Error("Duplicate DOCX document.");
+  return URL.parse(targets[0] ?? "", "file:///")?.pathname.slice(1);
+}
+
+async function readDocxDocument(
+  path: string,
   bytes: Buffer,
   signal?: AbortSignal,
 ): Promise<Buffer> {
   const zip = await fromBufferPromise(bytes);
   try {
-    let part: Entry | undefined;
+    const entries: Entry[] = [];
     for await (const entry of zip.eachEntry()) {
       signal?.throwIfAborted();
-      if (entry.fileName !== "word/document.xml") continue;
-      if (part) throw new Error("Duplicate word/document.xml.");
-      if (entry.uncompressedSize > 25 * 1024 * 1024)
-        throw new Error("DOCX document text exceeds 25 MiB.");
-      part = entry;
+      entries.push(entry);
     }
-    if (!part) throw new Error("Missing word/document.xml.");
-    // yauzl checks the actual streamed size against the bounded declaration.
-    const stream = await zip.openReadStreamPromise(part);
-    const document = await buffer(
-      signal ? addAbortSignal(signal, stream) : stream,
-    );
-    if (crc32(document) !== part.crc32)
-      throw new Error("Invalid word/document.xml checksum.");
+    const read = async (name: string) => {
+      const [part, duplicate] = entries.filter(
+        ({ fileName }) => fileName === name,
+      );
+      if (duplicate) throw new Error(`Duplicate ${name}.`);
+      if (!part) return undefined;
+      if (part.uncompressedSize > 25 * 1024 * 1024)
+        throw new Error(`DOCX ${name} exceeds 25 MiB.`);
+      // yauzl checks the actual streamed size against the bounded declaration.
+      const stream = await zip.openReadStreamPromise(part);
+      const contents = await buffer(
+        signal ? addAbortSignal(signal, stream) : stream,
+      );
+      if (crc32(contents) !== part.crc32)
+        throw new Error(`Invalid ${name} checksum.`);
+      return contents;
+    };
+    const relationships = await read("_rels/.rels");
+    const part = relationships && docxDocumentPart(path, relationships);
+    const document =
+      (part && (await read(part))) || (await read("word/document.xml"));
+    if (!document) throw new Error("Missing DOCX document.");
     return document;
   } finally {
     zip.close();
@@ -397,7 +431,7 @@ async function extractDocx(
   signal?: AbortSignal,
 ): Promise<string> {
   try {
-    const document = await readDocxPart(bytes, signal);
+    const document = await readDocxDocument(path, bytes, signal);
     signal?.throwIfAborted();
     const xml = decodeText(path, document, xmlEncoding(document));
     let text: string[] = [];
@@ -585,7 +619,7 @@ async function extractDocx(
     // Keep the existing entity decoder's handling of unusable references.
     // CDATA is literal text, so only undo this escaping in its handler.
     parser.write(xml.replaceAll("&", "&amp;")).close();
-    if (!documentElement) throw new Error("Malformed word/document.xml.");
+    if (!documentElement) throw new Error("Malformed DOCX document.");
     while (fields.length > 0) finishField(false);
     return text.join("");
   } catch (error) {

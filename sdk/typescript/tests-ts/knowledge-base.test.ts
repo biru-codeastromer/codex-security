@@ -570,6 +570,58 @@ test("reads only the DOCX document part and rejects ambiguous or corrupt text", 
 });
 
 test.each([
+  ["a renamed part", "word/document2.xml", "word/document2.xml"],
+  ["an absolute target", "/word/document2.xml", "word/document2.xml"],
+  ["another folder", "./docs/../body/main.xml", "body/main.xml"],
+  ["the usual part", "word/document.xml", "word/document.xml"],
+  ["a missing part", "word/missing.xml", "word/document.xml"],
+])(
+  "finds the DOCX document through the package relationships: %s",
+  async (_, target, part) => {
+    const packages = [
+      "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+      "http://purl.oclc.org/ooxml/officeDocument/relationships",
+    ];
+    for (const [index, type] of packages.entries()) {
+      const path = await document(
+        "guide.docx",
+        zipSync({
+          "_rels/.rels": strToU8(
+            '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+              '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
+              `<Relationship Id="rId1" Type="${type}/officeDocument" Target="${target}"/></Relationships>`,
+          ),
+          "docProps/core.xml": strToU8("<document>properties</document>"),
+          [part]: strToU8(`<document>guide ${index}</document>`),
+        }),
+      );
+      expect(await documents(path)).toEqual([`guide ${index}`]);
+    }
+  },
+);
+
+test("rejects DOCX packages that name two documents or none", async () => {
+  const relationship =
+    '<Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>';
+  for (const [relationships, part] of [
+    [relationship + relationship, "word/document.xml"],
+    [relationship, "word/document2.xml"],
+    ["", "word/document2.xml"],
+  ] as const) {
+    const path = await document(
+      "guide.docx",
+      zipSync({
+        "_rels/.rels": strToU8(
+          `<Relationships>${relationships}</Relationships>`,
+        ),
+        [part]: strToU8("<document>guide</document>"),
+      }),
+    );
+    await expect(documents(path)).rejects.toThrow("Cannot extract text");
+  }
+});
+
+test.each([
   ["load", false, ["load"]],
   ["page 1", false, ["load", "page 1"]],
   ["text 1", true, ["load", "page 1", "text 1"]],
