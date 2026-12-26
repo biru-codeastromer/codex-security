@@ -1426,13 +1426,19 @@ test.each([true, false])(
   },
 );
 
-test.each([true, false])(
-  "multi-pass keeps CRLF in files committed before automatic line endings (publish=%p)",
-  async (publish) => {
+test.each([
+  [true, "old\r\nsame\r\n", "\r\n"],
+  [false, "old\r\nsame\r\n", "\r\n"],
+  // Git converts the new text if the committed file was binary.
+  [true, "old\0\r\nsame\r\n", "\n"],
+  [false, "old\0\r\nsame\r\n", "\n"],
+])(
+  "multi-pass keeps CRLF in text files committed before automatic line endings (publish=%p, %j)",
+  async (publish, committed, ending) => {
     const f = await fixture();
     if (publish) f.remote();
     const repo = f.repository;
-    await writeFile(join(repo, "legacy"), "old\r\nsame\r\n");
+    await writeFile(join(repo, "legacy"), committed);
     git(repo, "add", "legacy");
     git(repo, "commit", "-qm", "Commit CRLF");
     git(repo, "config", "core.autocrlf", "true");
@@ -1447,10 +1453,9 @@ test.each([true, false])(
     expect(await readFile(join(repo, "legacy"), "utf8")).toBe(
       "fixed\r\nsame\r\n",
     );
-    const base = publish ? "HEAD~1" : "HEAD";
-    expect(git(repo, "diff", "--numstat", base, "--", "legacy")).toStartWith(
-      "1\t1\t",
-    );
+    git(repo, "add", "legacy");
+    expect(git(repo, "show", ":legacy")).toBe(["fixed", "same"].join(ending));
+    if (publish) expect(git(repo, "diff", "HEAD", "--name-only")).toBe("");
   },
 );
 
