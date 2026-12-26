@@ -524,7 +524,8 @@ test("shows names with underscores as written in a Linear issue", async () => {
   Object.assign(document.findings[0]!, {
     summary: "summary __proto__, https://example.test/_next_/page",
     rootCause: { summary: "root cause __proto__", code: "x.__proto__" },
-    remediation: "1. remediation __proto__\n2. test `merge_deep` and _only_",
+    remediation:
+      '1. remediation __proto__\n2. test `merge_deep` and _only_\n   ```py\n   ticks = "```" + __doc__\n   ```\n\n```py\nprint(__name__)\n````\n\nafter __slots__',
     validation: { summary: "validation __proto__", method: "run __main__.py" },
     attackPath: {
       summary:
@@ -559,7 +560,10 @@ test("shows names with underscores as written in a Linear issue", async () => {
     "root cause __proto__",
     "x.__proto__",
     "<li>remediation __proto__</li>",
-    "<li>test <code>merge_deep</code> and _only_</li>",
+    "<li>test <code>merge_deep</code> and _only_",
+    " + __doc__\n",
+    "print(__name__)\n",
+    "after __slots__",
     "validation __proto__",
     "run __main__.py",
     "reproduction __proto__ <code>a`__b__</code>",
