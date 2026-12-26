@@ -488,6 +488,38 @@ test("source and manifest discovery exclude matching documentation", async (t) =
   }
 });
 
+test("Python manifests match every PyPI spelling of the package name", async (t) => {
+  if (!rg) return t.skip("rg required");
+  const root = await testDirectories(t).create("trace-pypi-");
+  await writeSources(root, {
+    "requirements-dev.txt": "Flask_Cors==3.0.9\n",
+    "api/pyproject.toml": 'dependencies = ["Flask-CORS"]\n',
+    "api/uv.lock": 'name = "flask-cors"\n',
+    "api/setup.py": "install_requires=['flask.cors']\n",
+    // Other ecosystems can publish these spellings as separate packages.
+    "web/package.json": '{"dependencies":{"flask_cors":"1"}}\n',
+    "web/Cargo.toml": 'Flask-Cors = "1"\n',
+    "web/app.py": "Flask_Cors = None\n",
+  });
+  const provider = localProvider(root);
+  for (const kind of ["search", "manifests"] as const) {
+    const lookup = async (name: string) => {
+      const scope = { kind, package: name, path: "." };
+      const result = await provider.run(scope, signal);
+      assert.equal(result.complete, true, result.reason ?? "incomplete search");
+      return result.textMatches?.map(({ source }) => source).sort();
+    };
+    assert.deepEqual(await lookup("flask-cors"), [
+      "api/pyproject.toml",
+      "api/setup.py",
+      "api/uv.lock",
+      "requirements-dev.txt",
+    ]);
+    // A scoped npm name or Maven coordinate is never a PyPI spelling.
+    assert.deepEqual(await lookup("@flask/cors"), []);
+  }
+});
+
 test("an unsupported symbol returns source leads and incomplete call coverage", async (t) => {
   if (!rg) return t.skip("rg required");
   const dirs = testDirectories(t);
@@ -518,12 +550,14 @@ test("Git discovery includes the worktree copy of force-tracked ignored files", 
     ".gitignore": "vendor/\n",
     "vendor/lib.py": "before",
     "vendor/package.json": "before",
+    "vendor/requirements.txt": "before",
     "vendor/old/untrusted.py": "before",
   });
   await git("add", "-f", "vendor");
   await writeSources(root, {
     "vendor/lib.py": "image_lib",
     "vendor/package.json": "image_lib",
+    "vendor/requirements.txt": "Image-Lib==1",
     "vendor/ignored.py": "image_lib",
     "vendor/catalog-info.yaml": "kind: Component\n",
     "new.txt": "image_lib",
@@ -542,10 +576,10 @@ test("Git discovery includes the worktree copy of force-tracked ignored files", 
       signal,
     );
     assert.equal(result.complete, true, result.reason ?? "incomplete");
-    const manifest = "vendor/package.json";
+    const manifests = ["vendor/package.json", "vendor/requirements.txt"];
     assert.deepEqual(
       result.textMatches?.map(({ source }) => source).sort(),
-      kind === "search" ? ["vendor/lib.py", manifest] : [manifest],
+      kind === "search" ? ["vendor/lib.py", ...manifests] : manifests,
     );
     return result.next.map(({ kind, path }) => [kind, path]).sort();
   };

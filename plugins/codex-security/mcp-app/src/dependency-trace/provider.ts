@@ -62,6 +62,8 @@ const PROJECT_CONFIG_GLOB =
   "{*.yaml,*.yml,*.json,*.toml,*.tf,*.hcl,BUILD,BUILD.bazel,*.bzl,Dockerfile,Dockerfile.*,*.Dockerfile,Containerfile,Containerfile.*}";
 const MANIFEST_GLOB =
   "{package.json,package-lock.json,npm-shrinkwrap.json,pnpm-lock.yaml,yarn.lock,bun.lock,Cargo.toml,Cargo.lock,go.mod,go.sum,pyproject.toml,uv.lock,poetry.lock,Pipfile,Pipfile.lock,requirements*.txt,setup.cfg,setup.py,Dockerfile,*.Dockerfile,Containerfile,*.Containerfile,BUILD,BUILD.bazel,MODULE.bazel,MODULE.bazel.lock,WORKSPACE,WORKSPACE.bazel,*.bzl,Gemfile,Gemfile.lock,pom.xml,build.gradle,build.gradle.kts,gradle.lockfile}";
+const PYTHON_MANIFEST_GLOB =
+  "{pyproject.toml,uv.lock,poetry.lock,Pipfile,Pipfile.lock,requirements*.txt,setup.cfg,setup.py}";
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 const languages: Record<string, string> = {
   ".go": "go",
@@ -274,6 +276,13 @@ function operationPattern(symbol: string) {
   const start = /^\w/u.test(symbol) ? "\\b" : "";
   const end = /\w$/u.test(symbol) ? "\\b" : "";
   return start + escapeRegExp(symbol) + end;
+}
+
+// PyPI ignores case and reads any run of -, _ and . as the same separator.
+function pythonSearchArgs(name: string) {
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/u.test(name)) return;
+  const spelling = name.split(/[-_.]+/u).join("[-_.]+");
+  return ["--no-fixed-strings", "--ignore-case", "-e", spelling];
 }
 
 // Match both literals within the same file before scheduling source batches.
@@ -1209,10 +1218,13 @@ export function localProvider(
             ? [MANIFEST_GLOB]
             : [MANIFEST_GLOB, sourceGlob];
           let ignoredFiles: ReturnType<typeof listGitFiles> | undefined;
-          async function matchingFiles(structural: boolean) {
+          async function matchingFiles(
+            structural: boolean,
+            globs = structural ? [structuralGlob] : leadGlobs,
+            args = searchArgs,
+          ) {
             if (!structural && symbolSearch)
               return { files: new Set<string>() };
-            const globs = structural ? [structuralGlob] : leadGlobs;
             const types = globs.flatMap((glob) => [
               "--type-add",
               `included:${glob}`,
@@ -1238,7 +1250,7 @@ export function localProvider(
                     "--glob",
                     "!.git",
                     ...(terms ? ["--sort", "path"] : []),
-                    ...searchArgs,
+                    ...args,
                     "--",
                     path,
                   ],
@@ -1261,9 +1273,9 @@ export function localProvider(
                 (name) =>
                   isStructural(name) === structural &&
                   (structural ||
-                    matchesGlob(name, MANIFEST_GLOB) ||
-                    (!manifests && isTraceSourceFile(name))),
-                searchArgs,
+                    globs.some((glob) => matchesGlob(name, glob)) ||
+                    (globs.includes(sourceGlob) && isTraceSourceFile(name))),
+                args,
                 matched,
                 signal,
               ).catch((error: Error) => {
@@ -1277,16 +1289,21 @@ export function localProvider(
             verify();
             return { files: matched, reason: reason ?? invalidPath };
           }
-          const [scan, leads] = await Promise.all([
+          const pythonArgs = pythonSearchArgs(needle);
+          const [scan, leads, python] = await Promise.all([
             matchingFiles(true),
             matchingFiles(false),
+            pythonArgs &&
+              matchingFiles(false, [PYTHON_MANIFEST_GLOB], pythonArgs),
           ]);
           const files = scan.files;
+          for (const file of python?.files ?? []) leads.files.add(file);
           const reason = [
             !supported &&
               "OpenGrep call matching requires a supported identifier.",
             scan.reason,
             leads.reason,
+            python?.reason,
           ]
             .filter(Boolean)
             .join(" ");
