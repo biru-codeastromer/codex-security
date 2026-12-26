@@ -544,9 +544,8 @@ function pageLinkCursor(
 function nextCursor(value: unknown, endpoint: URL, current: string | null) {
   if (value === undefined) return null;
   const links = record(value, "Snyk issue page links");
+  // Snyk also sends this link with the first page.
   if (links["prev"] != null) {
-    if (current === null)
-      throw new Error("The first Snyk issue page has a previous page link.");
     pageLinkCursor(
       links["prev"],
       endpoint,

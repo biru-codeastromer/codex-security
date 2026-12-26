@@ -190,12 +190,35 @@ test("an explicit token can select a new region only if it differs from the envi
   ]);
 });
 
+test("collects issues when the first page links to a previous page", async () => {
+  // Snyk sends this link even if the first page holds every issue.
+  const prev = "?ending_before=first-row";
+  const single = transport(project(), { data: [issue()], links: { prev } });
+  const { pages } = await single.collect();
+  expect(pages).toHaveLength(1);
+
+  const other = issue();
+  other.id = "55555555-5555-4555-8555-555555555555";
+  other.attributes.key = "second-key";
+  const next = "?starting_after=last-row";
+  const paged = transport(
+    project(),
+    { data: [issue()], links: { prev, next } },
+    { data: [other], links: { self: next, prev } },
+  );
+  const report = await paged.collect();
+  expect(normalizeSnykIssues(report).findings).toHaveLength(2);
+});
+
 test("rejects malformed cursors and links that leave the scoped Issues endpoint", async () => {
   for (const [links, error] of [
     [123, "page links"],
     [{ self: "?starting_after=more" }, "requested cursor"],
     [{ self: "?scan_item.id=another-project" }, "selected Issues query"],
-    [{ prev: "?ending_before=more" }, "first Snyk issue page"],
+    [
+      { prev: "https://other.invalid/steal?ending_before=more" },
+      "selected Issues endpoint",
+    ],
     [
       { next: "https://other.invalid/steal?starting_after=more" },
       "selected Issues endpoint",
