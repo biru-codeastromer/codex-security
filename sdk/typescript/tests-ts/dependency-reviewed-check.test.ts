@@ -1409,8 +1409,22 @@ importers:
       '{"default":{"fixture_parser":{"version":"==4.0.6"},"helper":{"version":"==1.0.0"}}}',
     "Gemfile.lock":
       "  specs:\n    fixture-parser (4.0.7)\n    helper (1.0.0)\n      fixture-parser (>= 1.0.0, < 5)\n",
+    "native/Gemfile.lock":
+      "  specs:\n    fixture-parser (4.2.0-x86_64-linux-gnu)\n    helper (1.0.0)\n",
     "gradle.lockfile":
       "test:fixture-parser:4.0.8=compileClasspath\ntest:helper:1.0.0=runtimeClasspath\n",
+    // Build reports also print versions that were requested but not selected.
+    "gradle-dependencies.txt": `+--- test:helper:1.0.0
+|    \\--- test:fixture-parser:1.0.0 -> 4.2.1 (*)
++--- test:fixture-parser -> 4.2.1
+\\--- test:fixture-parser:{strictly [1.0.0,5.0[; prefer 1.0.0} -> 4.2.1 (c)
++--- test:fixture-parser:1.0.0 (n)
+\\--- test:fixture-parser:1.0.0 FAILED
+`,
+    "maven-tree.txt": `+- test:helper:jar:1.0.0:compile
+|  \\- (test:fixture-parser:jar:1.0.0:compile - version managed from 0.9; omitted for conflict with 4.2.2)
+\\- test:fixture-parser:jar:linux-x86_64:4.2.2:runtime
+`,
     "importer/pnpm-lock.yaml":
       "  fixture-parser:\n    specifier: ^4.0.0\n    version: 4.0.4(helper@1.0.0)\n  helper:\n    version: 1.0.0\n",
     "v6/pnpm-lock.yaml":
@@ -1441,6 +1455,13 @@ dependencies:
       scope = f.scope,
       version = "1.0.0",
       evidence = positive.evidence,
+      embeddedComponent,
+    }: {
+      caller?: string;
+      scope?: typeof f.scope;
+      version?: string;
+      evidence?: typeof positive.evidence;
+      embeddedComponent?: string;
     } = {},
   ) {
     const records: DependencyEvidenceRecord[] = [];
@@ -1456,7 +1477,13 @@ dependencies:
     ];
     return validateDraftFinding({
       ...context(f.path, scope, records),
-      use: { ...positive, version, evidence, observations },
+      use: {
+        ...positive,
+        version,
+        evidence,
+        observations,
+        ...(embeddedComponent && { embeddedComponent }),
+      },
     });
   }
   for (const [path, endLine, ecosystem, version, name] of [
@@ -1473,7 +1500,12 @@ dependencies:
     ["Pipfile.lock", 1, "PyPI", "4.0.6"],
     ["requirements.txt", 2, "PyPI", "4.0.9"],
     ["Gemfile.lock", 4, "RubyGems", "4.0.7"],
+    ["native/Gemfile.lock", 3, "RubyGems", "4.2.0"],
     ["gradle.lockfile", 2, "Maven", "4.0.8", "test:fixture-parser"],
+    ["gradle-dependencies.txt", 2, "Maven", "4.2.1", "test:fixture-parser"],
+    ["gradle-dependencies.txt", 6, "Maven", "4.2.1", "test:fixture-parser"],
+    ["maven-tree.txt", 2, "Maven", "4.2.2", "test:fixture-parser"],
+    ["maven-tree.txt", 3, "Maven", "4.2.2", "test:fixture-parser"],
   ] as const) {
     const scope = { ...f.scope, ecosystem };
     if (name) scope.component = name;
@@ -1486,6 +1518,15 @@ dependencies:
       "version",
     );
   }
+  const embedded = {
+    embeddedComponent: "test:fixture-parser",
+    evidence: [
+      positive.evidence[0]!,
+      { ...positive.evidence[1]!, path: "gradle-dependencies.txt", endLine: 6 },
+    ],
+  };
+  await verify(deployed, { ...embedded, version: "4.2.1" });
+  await expect(verify(deployed, embedded)).rejects.toThrow("version");
   // Workspace paths and non-registry resolutions cannot establish a release,
   // with or without their section headers.
   for (const [path, startLine, endLine, version] of [

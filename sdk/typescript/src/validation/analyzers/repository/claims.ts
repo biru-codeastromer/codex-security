@@ -61,6 +61,7 @@ import {
   type DependencyReceiptSelection,
 } from "../../evidence.js";
 import { nameSeparator } from "../../package.js";
+import { gemPlatform } from "../../ruby-version.js";
 import { isRecord } from "../../../record.js";
 import { CodexSecurityError } from "../../../errors.js";
 
@@ -270,9 +271,34 @@ function packageVersions(pkg: { name: string; ecosystem?: string }) {
     String.raw`^"?${name.source}@.*:\r?\n[ \t]+version:?[ \t]+["']?([^\s"']+)`,
     name.flags + "gm",
   );
+  // Gradle prints `requested -> selected`, and marks what it did not resolve.
+  const requested = String.raw`(${name.source})(?::(?:\{[^{}\n]{0,200}\}|[^\s{}]{1,200}))?[ \t]+`;
+  const unresolved = new RegExp(
+    String.raw`${requested}(?:->[ \t]+\S{1,200}[ \t]+)?(?:\(n\)|FAILED\b)`,
+    name.flags + "g",
+  );
+  const gradle = new RegExp(
+    String.raw`${requested}->[ \t]+(?:${name.source}:)?`,
+    name.flags + "g",
+  );
+  // Maven prints `type:version:scope`. A conflict names the selected version.
+  const maven = new RegExp(
+    String.raw`(${name.source})(?::[\w.-]{1,200}){1,2}:([^\s:]{1,200}):(?:compile|provided|runtime|system|test)\b` +
+      String.raw`(?:[^()\n]{0,200} omitted for conflict with ([^\s;)]+))?`,
+    name.flags + "g",
+  );
   return (quote: string, path?: string) => {
     if (pkg.ecosystem === "npm" && path?.endsWith("pnpm-lock.yaml"))
       return pnpmVersions(pkg.name, quote);
+    // Embedded components have no ecosystem, but only Maven names have a colon.
+    if (pkg.name.includes(":"))
+      quote = quote
+        .replace(unresolved, "")
+        .replace(gradle, "$1:")
+        .replace(
+          maven,
+          (_, id, version, selected) => `${id}:${selected ?? version}`,
+        );
     const resolved = Array.from(quote.matchAll(yarn), (m) => m[1]!);
     const declarations: string[] = [];
     function collect(value: unknown, key = ""): void {
@@ -312,6 +338,9 @@ function packageVersions(pkg: { name: string; ecosystem?: string }) {
       quote.matchAll(inline),
       (m) => m[1] ?? m[2]!.replace(/[.:]$/u, ""),
     );
+    // Bundler appends the platform of a native gem to its version.
+    if (pkg.ecosystem === "RubyGems")
+      pins.push(...pins.map((pin) => pin.replace(gemPlatform, "")));
     return pins.length ? pins : declarations;
   };
 }

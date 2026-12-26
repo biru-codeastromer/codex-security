@@ -6,7 +6,7 @@ const unixCpu =
   /(?:x86(?:_64)?|i\d86|i86pc|x64|amd64|arm(?:64|v\d+l?)?|aarch64|sparc(?:64|v9)?|(?:powerpc|ppc)(?:64)?|rs6000|riscv64)/;
 const unixOs =
   /(?:(?:aix|openbsd|solaris)(?:-?\d+(?:\.\d+)?)?|cygwin|netbsdelf)/;
-const platform = new RegExp(
+export const gemPlatform = new RegExp(
   [
     /-(?:universal-)?java(?:-[\d.]+)?$/.source,
     /-(?:wasm(?:32|64)-)?wasi$/.source,
@@ -20,7 +20,7 @@ function parse(version: string) {
   const raw = version.trim();
   // Reject invalid characters before searching for a platform suffix.
   if (/[^\w.-]/u.test(raw)) return;
-  const text = raw.replace(platform, "");
+  const text = raw.replace(gemPlatform, "");
   if (!release.test(text)) return;
   const segments = Array.from(
     text.replaceAll("-", ".pre.").matchAll(/\d+|[A-Za-z]+/gu),
