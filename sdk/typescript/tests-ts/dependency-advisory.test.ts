@@ -812,6 +812,13 @@ test.each([
   ["rust", "crates.io", "= 0.62", "0.62.0", "0.62.1"],
   ["erlang", "Hex", ">= 1.2.0", "1.2.0", "1.2.0-rc.1"],
   ["swift", "SwiftURL", "<= 1.4", "1.4.0", "1.4.1"],
+  // `= 0` names one release. `>= 0` also covers Go releases below v0.0.0.
+  ["maven", "Maven", "= 0", "0", "0-rc1"],
+  ["nuget", "NuGet", "= 0", "0.0.0", "0.0.0-rc.1"],
+  ["rubygems", "RubyGems", "= 0", "0", "0.0.0.rc1"],
+  ["composer", "Packagist", "= 0", "0.0.0", "0.0.0-RC1"],
+  ["rust", "crates.io", "= 0", "0.0.0", "0.0.0-rc.1"],
+  ["go", "Go", ">= 0, < 0.1.0", "v0.0.0-20190101000000-abcdefabcdef", "v0.1.0"],
 ])(
   "reads the GitHub %s range %s %s",
   (githubName, ecosystem, range, vulnerable, safe) => {

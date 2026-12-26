@@ -807,8 +807,10 @@ function githubEvents(range: string): Range["events"] | undefined {
   if (exact && bounds.size > 1) return;
   const fixed = bounds.get("<");
   const last = exact ?? bounds.get("<=");
+  // An OSV `introduced: 0` covers every release, but `= 0` names only one.
+  const first = exact === "0" ? "0.0.0" : (exact ?? bounds.get(">="));
   return [
-    { introduced: exact ?? bounds.get(">=") ?? "0" },
+    { introduced: first ?? "0" },
     ...(fixed ? [{ fixed }] : []),
     ...(last ? [{ last_affected: last }] : []),
   ];
