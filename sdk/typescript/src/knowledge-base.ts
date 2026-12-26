@@ -42,6 +42,36 @@ const DOCUMENT_EXTENSIONS = new Set([
   ".docx",
 ]);
 
+// Unicode for the Symbol font from 0x20 on. A space means no single character.
+const SYMBOL_FONT =
+  " !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_ αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼" +
+  " ".repeat(33) +
+  "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…  ↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊⟨®©™∑" +
+  " ".repeat(11) +
+  "⟩∫⌠ ⌡";
+
+// Word inserts these for typed text such as "-->" and in checklists.
+const WINGDINGS: Record<number, string> = {
+  0x4a: "☺",
+  0x4b: "😐",
+  0x4c: "☹",
+  0x6f: "☐",
+  0xa8: "☐",
+  0xdf: "←",
+  0xe0: "→",
+  0xe1: "↑",
+  0xe2: "↓",
+  0xe7: "←",
+  0xe8: "→",
+  0xef: "⇦",
+  0xf0: "⇨",
+  0xf3: "⬄",
+  0xfb: "✗",
+  0xfc: "✓",
+  0xfd: "☒",
+  0xfe: "☑",
+};
+
 export interface PreparedKnowledgeBase {
   path: string;
   sources: string[];
@@ -541,6 +571,13 @@ async function extractDocx(
       } else if (localName === "br" || localName === "cr") append("\n");
       else if (localName === "tab" || localName === "ptab") append("\t");
       else if (localName === "noBreakHyphen") append("-");
+      else if (wordName === "sym")
+        append(
+          docxSymbol(
+            wordAttribute(attributes, "font"),
+            wordAttribute(attributes, "char"),
+          ),
+        );
     });
     parser.on("closetag", ({ name, attributes, isSelfClosing }) => {
       const element = elements.pop();
@@ -594,6 +631,15 @@ async function extractDocx(
       cause: error,
     });
   }
+}
+
+function docxSymbol(font: string, char: string): string {
+  const code = Number.parseInt(char, 16);
+  if (code >= 0x100 && code < 0xd800) return String.fromCharCode(code);
+  // Word can move symbol font characters to the private range F000-F0FF.
+  const index = code >= 0xf000 && code <= 0xf0ff ? code - 0xf000 : code;
+  if (font === "Symbol") return SYMBOL_FONT[index - 0x20]?.trim() ?? "";
+  return (font === "Wingdings" && WINGDINGS[index]) || "";
 }
 
 function decodeXml(value: string): string {
