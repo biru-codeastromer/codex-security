@@ -11818,7 +11818,7 @@ async function prepareSavedPatchPublication(
   repository: string,
   dependencies: CliDependencies,
   status: PatchApproval = "verified",
-  privateGit?: NodeJS.ProcessEnv,
+  privateGit?: PrivateGit,
 ) {
   const git = (args: string[], options?: { trim?: boolean; input?: string }) =>
     dependencies.runRepositoryCommand("git", args, repository, options);
@@ -12380,6 +12380,12 @@ async function runPatchRiskAssessment(
   }
 }
 
+interface PrivateGit {
+  environment: NodeJS.ProcessEnv;
+  /** Tracked files that a sparse checkout leaves out, in Git's quoted format. */
+  sparse: Set<string>;
+}
+
 // A private index still writes staged blobs into the checkout by default.
 // Keep local snapshots readable through assessment, then discard them together.
 function patchSnapshots(dependencies: CliDependencies, publish = false) {
@@ -12436,7 +12442,10 @@ function patchSnapshots(dependencies: CliDependencies, publish = false) {
       capturePatchTarget(repository, dependencies, false),
     // A private index alone still consults checkout filters, even during
     // write-tree. Only share the object store with the caller's repository.
-    async privateGit(repository: string, autocrlf: string) {
+    async privateGit(
+      repository: string,
+      autocrlf: string,
+    ): Promise<PrivateGit> {
       const format = await dependencies.runRepositoryCommand(
         "git",
         ["rev-parse", "--show-object-format"],
@@ -12474,9 +12483,13 @@ function patchSnapshots(dependencies: CliDependencies, publish = false) {
         { environment },
       );
       // For local-only patches the snapshot wrapper redirects writes to its private store.
-      return {
+      const git = {
         ...environment,
         GIT_OBJECT_DIRECTORY: await sourceObjects(repository),
+      };
+      return {
+        environment: git,
+        sparse: await sparseFiles(repository, dependencies, git),
       };
     },
     get directory() {
@@ -12500,6 +12513,41 @@ function patchSnapshots(dependencies: CliDependencies, publish = false) {
   };
 }
 
+// Only the checkout's own index knows which files are left out. Read it before
+// patching, because a patch can also delete files outside the sparse area.
+async function sparseFiles(
+  repository: string,
+  dependencies: CliDependencies,
+  environment: NodeJS.ProcessEnv,
+) {
+  const entries = await dependencies.runRepositoryCommand(
+    "git",
+    [
+      // Git then ignores the flag of files that are present.
+      ...["-c", "core.sparseCheckout=true"],
+      ...["-c", "core.quotePath=true"],
+      ...["ls-files", "-t", "--stage", "--full-name"],
+    ],
+    repository,
+    { trim: false },
+  );
+  const files = [...entries.matchAll(/^S (\d+) (\w+) 0\t(.+)$/gmu)];
+  if (!files.length) return new Set<string>();
+  // A partial clone may lack their contents, so the models cannot get them.
+  const objects = await dependencies.runRepositoryCommand(
+    "git",
+    ["cat-file", "--batch-check=%(objectname)"],
+    repository,
+    { environment, input: files.map(([, , oid]) => oid + "\n").join("") },
+  );
+  const available = new Set(objects.split("\n"));
+  return new Set(
+    files
+      .filter(([, mode, oid]) => mode === "160000" || available.has(oid!))
+      .map(([, , , path]) => path!),
+  );
+}
+
 type PatchIndexGit = (
   args: string[],
   input?: string,
@@ -12509,7 +12557,7 @@ async function withPatchIndex<T>(
   repository: string,
   dependencies: CliDependencies,
   operation: (git: PatchIndexGit, worktree: PatchIndexGit) => Promise<T>,
-  privateGit?: NodeJS.ProcessEnv,
+  privateGit?: PrivateGit,
 ): Promise<T> {
   const root = await mkdtemp(
     join(await realpath(tmpdir()), "codex-security-patch-tree-"),
@@ -12527,7 +12575,7 @@ async function withPatchIndex<T>(
           input,
           trim,
         });
-    return await operation(command(), command(privateGit));
+    return await operation(command(), command(privateGit?.environment));
   } finally {
     await cleanupSdkDirectory(root);
   }
@@ -12621,7 +12669,7 @@ async function preserveLfsExtensions(run: PatchIndexGit) {
 async function snapshotPatchTree(
   repository: string,
   dependencies: CliDependencies,
-  privateGit?: NodeJS.ProcessEnv,
+  privateGit?: PrivateGit,
   localInputs?: { present: boolean },
 ): Promise<string> {
   const sourcePathspecs = [
@@ -12659,7 +12707,8 @@ async function snapshotPatchTree(
           entries,
         );
       }
-      const { refreshPatchFiles } = await import("./multi-pass/patch.js");
+      const { refreshPatchFiles, skipSparseFiles } =
+        await import("./multi-pass/patch.js");
       if (privateGit) {
         // Let the original repository select untracked paths by its ignore
         // rules without asking it to convert any worktree contents.
@@ -12676,6 +12725,7 @@ async function snapshotPatchTree(
           undefined,
           false,
         );
+        await skipSparseFiles(worktree, privateGit.sparse);
         await refreshPatchFiles(worktree, sourcePathspecs.slice(1), "--update");
         if (others)
           await worktree(
@@ -13768,7 +13818,7 @@ async function runMultiPassPatches(
     ...dependencies,
     runRepositoryCommand(command, args, cwd, opts) {
       if (
-        opts?.environment?.["GIT_DIR"] === privateGit.GIT_DIR &&
+        opts?.environment?.["GIT_DIR"] === privateGit.environment["GIT_DIR"] &&
         args[0] === "add" &&
         args[1] === "--update"
       )
@@ -13868,6 +13918,7 @@ async function runMultiPassPatches(
             repository,
             git,
             worktree,
+            privateGit.sparse,
             snapshot,
             repair,
             signal,

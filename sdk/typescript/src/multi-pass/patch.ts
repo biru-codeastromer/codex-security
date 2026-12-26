@@ -45,7 +45,27 @@ export interface MultiPassPatchInput {
   signal: AbortSignal;
 }
 
-type PatchGit = (args: string[], input?: string) => Promise<string>;
+type PatchGit = (
+  args: string[],
+  input?: string,
+  trim?: boolean,
+) => Promise<string>;
+
+/** Do not record files that a sparse checkout leaves out as deleted. */
+export async function skipSparseFiles(worktree: PatchGit, sparse: Set<string>) {
+  if (!sparse.size) return;
+  const missing = await worktree(
+    ["-c", "core.quotePath=true", "ls-files", "--full-name", "--deleted"],
+    undefined,
+    false,
+  );
+  const skipped = missing.split("\n").filter((path) => sparse.has(path));
+  if (skipped.length)
+    await worktree(
+      ["update-index", "--skip-worktree", "--stdin"],
+      skipped.join("\n") + "\n",
+    );
+}
 
 // git add can run status (and configured filters) inside a
 // submodule. Refresh gitlinks separately: update-index reads their commit
@@ -84,6 +104,7 @@ export async function refreshPatchFiles(
     [
       ...(root ? ["-C", root] : []),
       "update-index",
+      "--ignore-skip-worktree-entries",
       "--remove",
       "-z",
       "--stdin",
@@ -169,6 +190,7 @@ export async function applyMultiPassWinner(
   repository: string,
   git: PatchGit,
   worktree: PatchGit,
+  sparse: Set<string>,
   snapshot: (() => Promise<string>) | undefined,
   run: (
     commit: string,
@@ -211,6 +233,7 @@ export async function applyMultiPassWinner(
   let current = before;
   if (result.status === "already_fixed" && !snapshot) {
     await worktree(["read-tree", before]);
+    await skipSparseFiles(worktree, sparse);
     await refreshPatchFiles(worktree, [":/"], "--update", submodules.paths);
     current = await worktree(["write-tree"]);
   }
@@ -235,6 +258,11 @@ export async function applyMultiPassWinner(
   );
   const after = await worktree(["write-tree"]);
   const paths = await checkPatchDirectories(repository, numstat);
+  const absent = paths.find((path) => sparse.has(path));
+  if (absent)
+    throw new CodexSecurityError(
+      `The patch changes ${absent}, which is not in the sparse checkout. No patch was applied.`,
+    );
   if (!snapshot && !(await matchesPatchPaths(worktree, paths, before)))
     throw new CodexSecurityError(
       "The checkout changed on a reviewed path. No patch was applied.",

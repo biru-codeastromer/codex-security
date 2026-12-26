@@ -1426,6 +1426,89 @@ test.each([true, false])(
   },
 );
 
+test("multi-pass keeps files left out of a sparse checkout", async () => {
+  const f = await fixture();
+  const repo = f.repository;
+  await mkdir(join(repo, "docs/module"), { recursive: true });
+  await mkdir(join(repo, "src"));
+  for (const path of ["docs/file", "docs/edited", "docs/old", "src/file"])
+    await writeFile(join(repo, path), "same\n");
+  git(repo, "add", ".");
+  const module = `160000,${git(repo, "rev-parse", "HEAD")},docs/module`;
+  git(repo, "update-index", "--add", "--cacheinfo", module);
+  git(repo, "commit", "-qm", "Add directories");
+  git(repo, "sparse-checkout", "set", "src");
+  expect(existsSync(join(repo, "docs"))).toBe(false);
+  expect(git(repo, "status", "--porcelain")).toBe("");
+
+  const existing = await f.cli(checkExisting, {
+    runCodex: existingFixRun(f.codex),
+  });
+  expect(existing.exitCode, existing.stderr).toBe(0);
+  expect(existing.result.patches[0].status).toBe("already_fixed");
+
+  await mkdir(join(repo, "docs"));
+  await writeFile(join(repo, "docs/edited"), "local edit\n");
+  await writeFile(join(repo, "docs/old"), "same\n");
+  const apply = f.script.apply.bind(f.script);
+  f.script.apply = async (directory) => {
+    expect(existsSync(join(directory, "docs/file"))).toBe(true);
+    const edited = await readFile(join(directory, "docs/edited"), "utf8");
+    expect(edited).toBe("local edit\n");
+    await apply(directory);
+    await rm(join(directory, "docs/old"), { force: true });
+    // Git refuses to add this path if sparse rules apply to it.
+    await writeFile(join(directory, "docs/new"), "new\n");
+  };
+  const batch = await f.cli([finding, "Other path"], {
+    async runCodex(args, output) {
+      if (output!.command !== "verify-fix") return f.codex(args, output);
+      const { directory } = output!.appServer!;
+      expect(existsSync(join(directory, "docs/file"))).toBe(true);
+      return reportVerification(output!, "fixed");
+    },
+  });
+  expect(batch.exitCode, batch.stderr).toBe(0);
+  expect(existsSync(join(repo, "docs/old"))).toBe(false);
+
+  git(repo, "add", "--sparse", ".");
+  git(repo, "commit", "-qm", "Save the batch");
+  f.script.apply = apply;
+  f.remote();
+  const published = await runPatch(f, true);
+  expect(published.exitCode, published.stderr).toBe(0);
+  expect(git(repo, "show", "--name-only", "--format=", "HEAD")).toBe("value");
+
+  f.script.apply = (directory) =>
+    writeFile(join(directory, "docs/file"), "changed\n");
+  const refused = await runPatch(f, false);
+  expect(refused.exitCode).toBe(2);
+  expect(refused.stderr).toContain("docs/file, which is not in the sparse");
+  expect(git(repo, "status", "--porcelain")).toBe("");
+});
+
+test("a multi-pass batch works without the contents of left out files", async () => {
+  const f = await fixture();
+  const repo = f.repository;
+  await mkdir(join(repo, "docs"));
+  await writeFile(join(repo, "docs/file"), "not downloaded\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "Add docs");
+  git(repo, "sparse-checkout", "set", "src");
+  // A partial clone does not have this object.
+  const oid = git(repo, "rev-parse", "HEAD:docs/file");
+  await rm(join(repo, ".git/objects", oid.slice(0, 2), oid.slice(2)));
+
+  const batch = await f.cli([finding, "Other path"], {
+    async runCodex(args, output) {
+      if (output!.command !== "verify-fix") return f.codex(args, output);
+      return reportVerification(output!, "fixed");
+    },
+  });
+  expect(batch.exitCode, batch.stderr).toBe(0);
+  expect(git(repo, "status", "--porcelain")).toBe("M value");
+});
+
 test.each([true, false])(
   "multi-pass compares hydrated LFS assets by identity (publish=%p)",
   async (publish) => {
