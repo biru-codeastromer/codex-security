@@ -517,6 +517,64 @@ test("treats string locations as literal labels in both catalogs", async () => {
   }
 });
 
+test("shows names with underscores as written in a Linear issue", async () => {
+  const { directory, prepare } = await example();
+  const findings = join(directory, "findings.json");
+  const document = await readJson<FindingsDocument>(findings);
+  Object.assign(document.findings[0]!, {
+    summary: "summary __proto__, https://example.test/_next_/page",
+    rootCause: { summary: "root cause __proto__", code: "x.__proto__" },
+    remediation: "1. remediation __proto__\n2. test `merge_deep` and _only_",
+    validation: { summary: "validation __proto__", method: "run __main__.py" },
+    attackPath: {
+      summary:
+        "reproduction __proto__ ``a`__b__``\n\n```js\n`${__dirname}`\n```\n\n~~~\n__file__\n~~~\n\n    __dict__",
+      limitations: ["limit __proto__"],
+    },
+    codeEvidence: [
+      { ...canonical("a()"), label: "__init__", explanation: "why __proto__" },
+    ],
+  } satisfies Partial<Finding>);
+  await writeJson(findings, document);
+  const manifest = await readJson<ScanManifest>(
+    join(directory, "scan-manifest.json"),
+  );
+  const scope = {
+    includePaths: ["src", "pkg/__init__.py"],
+    excludePaths: ["src/__tests__", "app/[id]/page.tsx"],
+  };
+  Object.assign(manifest.scan.scope, scope);
+  const coverage = join(directory, "coverage.json");
+  await writeJson(coverage, {
+    ...(await readJson<CoverageDocument>(coverage)),
+    ...scope,
+  });
+  await reseal(directory, manifest);
+
+  const { issues } = await prepare();
+  const html = Bun.markdown.html(issues[0]!.description, { autolinks: true });
+  for (const text of [
+    "summary __proto__",
+    'href="https://example.test/_next_/page"',
+    "root cause __proto__",
+    "x.__proto__",
+    "<li>remediation __proto__</li>",
+    "<li>test <code>merge_deep</code> and _only_</li>",
+    "validation __proto__",
+    "run __main__.py",
+    "reproduction __proto__ <code>a`__b__</code>",
+    "`${__dirname}`\n",
+    "__file__\n",
+    "__dict__\n",
+    "limit __proto__",
+    "<h3>__init__</h3>",
+    "why __proto__",
+    "src, pkg/__init__.py",
+    "src/__tests__, app/[id]/page.tsx",
+  ])
+    expect(html).toContain(text);
+});
+
 test("keeps SSH remotes as text", async () => {
   const remote = "ssh://github.com/example/repo";
   const description = await describeFinding({}, remote);

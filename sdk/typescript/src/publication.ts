@@ -14,6 +14,7 @@ import type {
 } from "./models.js";
 import { bundledPluginRoot } from "./runtime.js";
 import { contractHelper } from "./bundled-plugin.js";
+import { literalUnderscores } from "./markdown-text.js";
 import { CodexSecurityError } from "./errors.js";
 import {
   severityClassificationSchema,
@@ -113,7 +114,7 @@ export async function prepareScanPublication(
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       expectedScanId: options.expectedScanId,
     });
-  const { chainMarkdown } = await contractHelper();
+  const { chainMarkdown, pathText } = await contractHelper();
   const uploadedAt = options.uploadedAt ?? new Date().toISOString();
   const scanId = contract.manifest.scan.id;
   let classification: SeverityClassification | undefined;
@@ -179,6 +180,7 @@ export async function prepareScanPublication(
           finding,
           uploadedAt,
           chainMarkdown(finding),
+          pathText,
           assessment,
         ),
         ...(priority === undefined ? {} : { priority }),
@@ -192,10 +194,11 @@ function renderFindingDescription(
   finding: Finding,
   uploadedAt: string,
   chains: string,
+  pathText: (path: string) => string,
   assessment?: SeverityAssessment,
 ): string {
   const { scan } = contract.manifest;
-  const lines = ["## Summary", "", finding.summary];
+  const lines = ["## Summary", "", literalUnderscores(finding.summary)];
   if (chains) lines.push("", "## Attack chains", "", chains);
   if (assessment?.source === "rubric") {
     lines.push(
@@ -206,33 +209,42 @@ function renderFindingDescription(
       `**Assessed severity:** ${assessment.level}`,
       `**Rubric label:** ${assessment.rubricLabel}`,
       "",
-      assessment.rationale,
+      literalUnderscores(assessment.rationale),
     );
     if (assessment.confidence !== null)
       lines.push("", `**Classification confidence:** ${assessment.confidence}`);
     if (assessment.reviewTrigger !== null)
-      lines.push("", `**Review trigger:** ${assessment.reviewTrigger}`);
+      lines.push(
+        "",
+        `**Review trigger:** ${literalUnderscores(assessment.reviewTrigger)}`,
+      );
   }
 
   if (finding.attackPath?.summary !== undefined) {
-    lines.push("", "## Reproduction summary", "", finding.attackPath.summary);
+    lines.push(
+      "",
+      "## Reproduction summary",
+      "",
+      literalUnderscores(finding.attackPath.summary),
+    );
   }
 
   const rootCause = publicationRootCause(finding);
   if (typeof rootCause === "string") {
-    lines.push("", "## Root cause", "", rootCause);
+    lines.push("", "## Root cause", "", literalUnderscores(rootCause));
   } else if (
     rootCause !== undefined &&
     (rootCause.summary !== undefined || rootCause.code !== undefined)
   ) {
     lines.push("", "## Root cause");
-    if (rootCause.summary !== undefined) lines.push("", rootCause.summary);
+    if (rootCause.summary !== undefined)
+      lines.push("", literalUnderscores(rootCause.summary));
     if (rootCause.code !== undefined) {
       lines.push("", fencedCode(rootCause.code, rootCause.language));
     }
   }
 
-  lines.push("", "## Remediation", "", finding.remediation);
+  lines.push("", "## Remediation", "", literalUnderscores(finding.remediation));
 
   const validation = finding.validation;
   const limits = [
@@ -244,9 +256,11 @@ function renderFindingDescription(
   ];
   if (validation?.summary || validation?.method || limits.length > 0) {
     lines.push("", "## Validation", "");
-    if (validation?.summary) lines.push(validation.summary, "");
-    if (validation?.method) lines.push(`**Method:** ${validation.method}`, "");
-    lines.push(...limits.map((limit) => `- ${limit}`));
+    if (validation?.summary)
+      lines.push(literalUnderscores(validation.summary), "");
+    if (validation?.method)
+      lines.push(`**Method:** ${literalUnderscores(validation.method)}`, "");
+    lines.push(...limits.map((limit) => `- ${literalUnderscores(limit)}`));
   }
 
   const codeEvidence = publicationCodeEvidence(finding);
@@ -273,7 +287,7 @@ function renderFindingDescription(
     "",
     "## Scanned code",
     "",
-    `**Repository:** ${scan.target.displayName}`,
+    `**Repository:** ${literalUnderscores(scan.target.displayName)}`,
     ...field("Remote", scan.target.remote),
     ...field(
       scan.target.kind === "git_revision" ? "Revision" : "Base revision",
@@ -282,8 +296,8 @@ function renderFindingDescription(
     ...field("Diff base revision", scan.target.baseRevision),
     ...field("Diff head revision", scan.target.headRevision),
     ...field("Snapshot digest", scan.target.snapshotDigest),
-    `**Scanned scope:** ${scan.scope.includePaths.join(", ") || "entire repository"}`,
-    ...field("Excluded scope", scan.scope.excludePaths),
+    `**Scanned scope:** ${scan.scope.includePaths.map(pathText).join(", ") || "entire repository"}`,
+    ...field("Excluded scope", scan.scope.excludePaths.map(pathText)),
     `**Scan mode:** ${scanMode(contract.mode)}`,
     `**Started:** ${scan.startedAt}`,
     `**Completed:** ${scan.completedAt}`,
@@ -342,7 +356,8 @@ function renderCodeEvidence(
   evidence: PublicationCodeEvidence,
   index: number,
 ): string[] {
-  const lines = [`### ${evidence.label ?? `Code evidence ${index + 1}`}`, ""];
+  const label = evidence.label ?? `Code evidence ${index + 1}`;
+  const lines = [`### ${literalUnderscores(label)}`, ""];
   const { path, startLine, role } = evidence;
   const location = evidence["location"];
   if (typeof location === "string")
@@ -356,7 +371,8 @@ function renderCodeEvidence(
     );
   }
   lines.push(fencedCode(evidence.code, evidence.language));
-  if (evidence.explanation !== undefined) lines.push("", evidence.explanation);
+  if (evidence.explanation !== undefined)
+    lines.push("", literalUnderscores(evidence.explanation));
   return lines;
 }
 
