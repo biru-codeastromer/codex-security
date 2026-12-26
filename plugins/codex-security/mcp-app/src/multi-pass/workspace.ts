@@ -2,6 +2,7 @@ import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
+  copyFile,
   cp,
   lstat,
   mkdir,
@@ -48,6 +49,7 @@ export interface WorkspaceSource {
   };
   cache?: {
     alternates?: Promise<string>;
+    shallow?: Promise<string>;
     slots?: Map<number, Promise<Workspace>>;
   };
   git: string;
@@ -121,11 +123,19 @@ export function localGit(
 
 type Git = ReturnType<typeof localGit>;
 
-async function gitAlternates(source: WorkspaceSource) {
+async function gitPath(source: WorkspaceSource, name: string) {
   const origin = localGit(source, source.repository);
-  const objects = (
-    await origin("rev-parse", "--path-format=absolute", "--git-path", "objects")
-  ).replace(/\r?\n$/u, "");
+  const path = await origin(
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-path",
+    name,
+  );
+  return path.replace(/\r?\n$/u, "");
+}
+
+async function gitAlternates(source: WorkspaceSource) {
+  const objects = await gitPath(source, "objects");
   const alternates = source.snapshotObjects
     ? [objects, source.snapshotObjects]
     : [objects];
@@ -362,6 +372,7 @@ export async function checkout(
     const command = localGit(source, worktree, metadata);
     const cache = source.cache ?? {};
     const alternates = await (cache.alternates ??= gitAlternates(source));
+    const shallow = await (cache.shallow ??= gitPath(source, "shallow"));
     // Borrow immutable Git objects only. Refs, index and working files are private.
     await command(
       "init",
@@ -372,6 +383,8 @@ export async function checkout(
     if (source.autocrlf)
       await command("config", "core.autocrlf", source.autocrlf);
     await writeFile(join(metadata, "objects/info/alternates"), alternates);
+    // The oldest commits of a shallow clone name parents that it does not have.
+    await copyFile(shallow, join(metadata, "shallow")).catch(nullIfMissingFile);
   }
 
   const reusePatch = previous && !solver && patch === previous.patch;
