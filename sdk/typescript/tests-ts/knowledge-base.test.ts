@@ -66,8 +66,8 @@ function docxBody(
   return zipSync({ "word/document.xml": bytes });
 }
 
-function pdfContent(stream: string, form: string): Uint8Array {
-  const font = "/Font << /F1 4 0 R >>";
+function pdfContent(stream: string, form: string, type0 = "null"): Uint8Array {
+  const font = "/Font << /F1 4 0 R /F2 7 0 R >>";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -75,6 +75,7 @@ function pdfContent(stream: string, form: string): Uint8Array {
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
     `<< /Type /XObject /Subtype /Form /BBox [0 0 300 100] /Resources << ${font} >> /Length ${Buffer.byteLength(form)} >>\nstream\n${form}\nendstream`,
+    type0,
   ];
   let output = "%PDF-1.4\n";
   const offsets = [0];
@@ -315,6 +316,28 @@ test("preserves PDF line breaks and separates words in a form", async () => {
     "Policy guide\nRequire authentication",
   ]);
 });
+
+test.each([
+  ["90ms-RKSJ-H", "Japan1", "8ac7979d8ed2", "管理者"],
+  ["UniJIS-UTF16-H", "Japan1", "7ba174068005", "管理者"],
+  ["GBK-EUC-H", "GB1", "b9dcc0edd4b1", "管理员"],
+  ["ETen-B5-H", "CNS1", "badeb27aadfb", "管理員"],
+  ["KSCms-UHC-H", "Korea1", "b0fcb8aec0da", "관리자"],
+])(
+  "reads PDF text in the predefined %s encoding",
+  async (encoding, ordering, code, expected) => {
+    const path = await document(
+      "guide.pdf",
+      pdfContent(
+        `BT /F1 12 Tf 72 720 Td (Refund approval:) Tj /F2 12 Tf 0 -20 Td <${code}> Tj ET`,
+        "",
+        `<< /Type /Font /Subtype /Type0 /BaseFont /Sample /Encoding /${encoding} /DescendantFonts [<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Sample ` +
+          `/CIDSystemInfo << /Registry (Adobe) /Ordering (${ordering}) /Supplement 2 >> /FontDescriptor << /Type /FontDescriptor /FontName /Sample /Flags 4 >> >>] >>`,
+      ),
+    );
+    expect(await documents(path)).toEqual([`Refund approval:\n${expected}`]);
+  },
+);
 
 test.each(["LE", "BE"] as const)(
   "reads UTF-16%s DOCX document XML with and without a byte order mark",

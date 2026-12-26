@@ -10,8 +10,9 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { addAbortSignal } from "node:stream";
 import { buffer } from "node:stream/consumers";
 import { crc32 } from "node:zlib";
@@ -322,8 +323,13 @@ async function extractPdf(
   try {
     const { getDocument, VerbosityLevel } =
       await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const pdfjs = dirname(
+      createRequire(import.meta.url).resolve("pdfjs-dist/package.json"),
+    );
     const loadingTask = getDocument({
       data: new Uint8Array(bytes),
+      // Without these tables, PDF.js drops text in predefined CJK encodings.
+      cMapUrl: join(pdfjs, "cmaps") + "/",
       stopAtErrors: true,
       verbosity: VerbosityLevel.ERRORS,
     });
