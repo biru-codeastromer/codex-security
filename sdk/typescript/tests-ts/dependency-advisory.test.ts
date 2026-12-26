@@ -771,18 +771,8 @@ test("a GitHub PyPI range and its OSV events agree on prereleases of the patched
       },
     ],
   };
-  const github = (range: string, patched?: string) => ({
-    id: "test-github",
-    url,
-    affected: [],
-    vulnerabilities: [
-      {
-        package: { ecosystem: "pip", name: "example" },
-        vulnerable_version_range: range,
-        first_patched_version: patched,
-      },
-    ],
-  });
+  const github = (range: string, patched?: string) =>
+    githubRange("pip", range, patched);
   const before = github(">= 1.0, < 2.0.0", "2.0.0");
   for (const [version, affected] of [
     ["1.0rc1", false],
@@ -802,10 +792,26 @@ test("a GitHub PyPI range and its OSV events agree on prereleases of the patched
   expect(affectedByFrozenVersion(pkg, "1.0+cpu", [github("= 1.0")])).toBe(true);
 });
 
+function githubRange(ecosystem: string, range: string, fix?: string) {
+  return {
+    id: "test-github",
+    url: "https://example.invalid/advisory",
+    affected: [],
+    vulnerabilities: [
+      {
+        package: { ecosystem, name: "example" },
+        vulnerable_version_range: range,
+        first_patched_version: fix,
+      },
+    ],
+  };
+}
+
 test.each([
   ["maven", "Maven", ">= 2.13.0, < 2.15.0", "2.14.1", "2.15.0"],
   ["maven", "Maven", ">= 2.0-beta9, < 2.3.1", "2.0-rc1", "2.0-beta8"],
   ["nuget", "NuGet", "< 13.0.1", "12.0.3", "13.0.1"],
+  ["nuget", "NuGet", "> 2.0, <= 3.0", "3.0", "2.0"],
   ["rubygems", "RubyGems", ">= 7.0.0.0, <= 7.0.2.1", "7.0.2.1", "7.0.2.2"],
   ["composer", "Packagist", "< 1.9.1", "1.9.1-RC1", "v1.9.1"],
   ["go", "Go", "< 0.17.0", "v0.16.0", "v0.17.0"],
@@ -822,30 +828,62 @@ test.each([
 ])(
   "reads the GitHub %s range %s %s",
   (githubName, ecosystem, range, vulnerable, safe) => {
-    const pkg = { ecosystem, name: "example" };
-    const affected = (version: string, vulnerable_version_range: string) =>
-      affectedByFrozenVersion(pkg, version, [
-        {
-          id: "test-github",
-          url: "https://example.invalid/advisory",
-          affected: [],
-          vulnerabilities: [
-            {
-              package: { ecosystem: githubName, name: "example" },
-              vulnerable_version_range,
-            },
-          ],
-        },
+    const affected = (version: string, range: string) =>
+      affectedByFrozenVersion({ ecosystem, name: "example" }, version, [
+        githubRange(githubName, range),
       ]);
     expect(affected(vulnerable, range)).toBe(true);
     expect(affected(safe, range)).toBe(false);
     expect(affected("unknown", range)).toBeUndefined();
-    for (const unclear of ["> 0", "< 99 || > 100", "< 99,", "< unknown"])
+    for (const unclear of ["> 0, >= 1", "< 99 || > 100", "< 99,", "< unknown"])
       expect(affected(vulnerable, unclear)).toBeUndefined();
     for (const unclear of [">= 0, >= 1", "< 99, <= 99", "= 1, < 99"])
       expect(affected(vulnerable, unclear)).toBeUndefined();
   },
 );
+
+test("GitHub bounds must describe a nonempty interval in either order", () => {
+  const matches = (range: string) =>
+    affectedByFrozenVersion({ ecosystem: "Maven", name: "example" }, "4", [
+      githubRange("maven", range),
+    ]);
+  for (const range of [">= 3, < 2", "<= 2, >= 3", ">= 4, < 4", "> 4, <= 4"])
+    expect(matches(range)).toBeUndefined();
+  expect(matches("<= 4, >= 4")).toBe(true);
+});
+
+test("conflicting affected and patched versions cannot clear a release", () => {
+  const pkg = { ecosystem: "crates.io", name: "example" };
+  const before = githubRange("rust", "< 3.3.2", "3.3.3");
+  const check = (version: string, ...more: ReturnType<typeof githubRange>[]) =>
+    affectedByFrozenVersion(pkg, version, [before, ...more]);
+  expect(check("3.3.1")).toBe(true);
+  expect(check("3.3.2")).toBeUndefined();
+  expect(check("3.3.2", githubRange("rust", "= 3.3.2"))).toBe(true);
+  expect(check("3.3.3")).toBe(false);
+  expect(
+    check("4.0.0", githubRange("rust", "<= 4.0.1", "4.0.0")),
+  ).toBeUndefined();
+  const repository = (patched_versions: string) => ({
+    ...before,
+    vulnerabilities: [
+      {
+        ...before.vulnerabilities[0]!,
+        first_patched_version: null,
+        patched_versions,
+      },
+    ],
+  });
+  expect(
+    affectedByFrozenVersion(pkg, "3.3.2", [repository(">= 3.3.3")]),
+  ).toBeUndefined();
+  expect(affectedByFrozenVersion(pkg, "3.3.3", [repository("3.3.3")])).toBe(
+    false,
+  );
+  expect(
+    affectedByFrozenVersion(pkg, "4.0.0", [repository("3.3.3, 4.0.1")]),
+  ).toBeUndefined();
+});
 
 test("Python sink ranges respect release boundaries and local build labels", () => {
   function affected(version: string, range: string) {
