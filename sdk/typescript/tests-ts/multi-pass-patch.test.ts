@@ -1427,6 +1427,34 @@ test.each([true, false])(
 );
 
 test.each([true, false])(
+  "multi-pass keeps CRLF in files committed before automatic line endings (publish=%p)",
+  async (publish) => {
+    const f = await fixture();
+    if (publish) f.remote();
+    const repo = f.repository;
+    await writeFile(join(repo, "legacy"), "old\r\nsame\r\n");
+    git(repo, "add", "legacy");
+    git(repo, "commit", "-qm", "Commit CRLF");
+    git(repo, "config", "core.autocrlf", "true");
+    expect(git(repo, "status", "--porcelain")).toBe("");
+    const apply = f.script.apply.bind(f.script);
+    f.script.apply = async (directory) => {
+      await apply(directory);
+      await writeFile(join(directory, "legacy"), "fixed\r\nsame\r\n");
+    };
+    const { exitCode, stderr } = await runPatch(f, publish);
+    expect(exitCode, stderr).toBe(0);
+    expect(await readFile(join(repo, "legacy"), "utf8")).toBe(
+      "fixed\r\nsame\r\n",
+    );
+    const base = publish ? "HEAD~1" : "HEAD";
+    expect(git(repo, "diff", "--numstat", base, "--", "legacy")).toStartWith(
+      "1\t1\t",
+    );
+  },
+);
+
+test.each([true, false])(
   "multi-pass compares hydrated LFS assets by identity (publish=%p)",
   async (publish) => {
     const f = await fixture();

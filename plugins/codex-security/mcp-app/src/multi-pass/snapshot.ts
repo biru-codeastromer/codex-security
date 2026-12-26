@@ -28,9 +28,9 @@ function checkDirectory(expected: Identity) {
   if (!current?.isDirectory() || !same(current, expected)) changed();
 }
 
-function git(args: string[], input?: number | Buffer | string) {
+function gitBytes(args: string[], input?: number | Buffer | string) {
   const fd = typeof input === "number";
-  const bytes = execFileSync(
+  return execFileSync(
     executable!,
     [
       "--no-replace-objects",
@@ -53,13 +53,35 @@ function git(args: string[], input?: number | Buffer | string) {
       input: fd ? undefined : input,
     },
   );
+}
+
+function git(...args: Parameters<typeof gitBytes>) {
   return new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(
-    bytes,
+    gitBytes(...args),
   );
 }
 
 function nested(): never {
   throw new Error("The patch cannot export nested Git repositories.");
+}
+
+// With automatic line endings, Git leaves a file alone if its indexed version
+// has CRLF. hash-object never reads the index, so check for that here. Avoid
+// ls-files --eol, which would also open the file in the checkout.
+function keepsCrlf(path: string) {
+  const indexed = tracked.get(path)?.oid;
+  if (!indexed) return false;
+  const query = ["check-attr", "-z", "--stdin", "text", "crlf", "eol"];
+  const [, , text, , , crlf, , , eol] = git(
+    ["-C", source!, ...query],
+    path + "\0",
+  ).split("\0");
+  // Git still reads crlf, the old name of the text attribute.
+  const conversion = text === "unspecified" ? crlf : text;
+  const automatic =
+    conversion === "auto" ||
+    (conversion === "unspecified" && eol === "unspecified");
+  return automatic && gitBytes(["cat-file", "blob", indexed]).includes("\r\n");
 }
 
 function blob(path: string, name: string, entry: BigIntStats) {
@@ -85,7 +107,10 @@ function blob(path: string, name: string, entry: BigIntStats) {
       }
     }
     const mode =
-      modes.get(path) ?? (opened.mode & 0o100n ? "100755" : "100644");
+      tracked.get(path)?.mode ?? (opened.mode & 0o100n ? "100755" : "100644");
+    const keep = keepsCrlf(path);
+    // These attributes take precedence over the checkout's own.
+    if (keep) fs.writeFileSync(attributes, "* -text\n");
     const oid = git(
       [
         "hash-object",
@@ -95,6 +120,7 @@ function blob(path: string, name: string, entry: BigIntStats) {
       ],
       input,
     ).trim();
+    if (keep) fs.rmSync(attributes);
     const after = fs.fstatSync(input, { bigint: true });
     if (
       entry.size !== opened.size ||
@@ -139,7 +165,7 @@ process.chdir(source);
 checkDirectory(identity);
 // Git knows whether this checkout can represent an executable bit or a
 // symlink. A regular file on disk can still represent either in the index.
-const modes = new Map<string, string>();
+const tracked = new Map<string, { mode: string; oid: string }>();
 const changedFiles = git([
   "diff-files",
   "--raw",
@@ -148,12 +174,16 @@ const changedFiles = git([
   "--no-ext-diff",
   "--no-textconv",
 ]).split("\0");
-for (let i = 0; i + 1 < changedFiles.length; i += 2)
-  modes.set(changedFiles[i + 1]!, changedFiles[i]!.split(" ")[1]!);
+for (let i = 0; i + 1 < changedFiles.length; i += 2) {
+  const [, mode, oid] = changedFiles[i]!.split(" ");
+  tracked.set(changedFiles[i + 1]!, { mode: mode!, oid: oid! });
+}
 const others = git(["ls-files", "--others", "--exclude-standard", "-z"]);
+const attributes = metadata + "/info/attributes";
+fs.mkdirSync(metadata + "/info", { recursive: true });
 const removals: string[] = [];
 const updates: string[] = [];
-for (const path of [...modes.keys(), ...others.split("\0")]) {
+for (const path of [...tracked.keys(), ...others.split("\0")]) {
   if (!path) continue;
   // Git reports an untracked repository as a single directory ending in /.
   if (path.endsWith("/")) nested();
