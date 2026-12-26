@@ -1487,27 +1487,39 @@ test("multi-pass keeps files left out of a sparse checkout", async () => {
   expect(git(repo, "status", "--porcelain")).toBe("");
 });
 
-test("a multi-pass batch works without the contents of left out files", async () => {
-  const f = await fixture();
-  const repo = f.repository;
-  await mkdir(join(repo, "docs"));
-  await writeFile(join(repo, "docs/file"), "not downloaded\n");
-  git(repo, "add", ".");
-  git(repo, "commit", "-qm", "Add docs");
-  git(repo, "sparse-checkout", "set", "src");
-  // A partial clone does not have this object.
-  const oid = git(repo, "rev-parse", "HEAD:docs/file");
-  await rm(join(repo, ".git/objects", oid.slice(0, 2), oid.slice(2)));
+test.each([
+  ["", "M value"],
+  // The contents of the staged version are there, but not those at HEAD.
+  [" after a soft reset", "M  docs/file\n M value"],
+])(
+  "a multi-pass batch works without left out files%s",
+  async (reset, status) => {
+    const f = await fixture();
+    const repo = f.repository;
+    await mkdir(join(repo, "docs"));
+    await writeFile(join(repo, "docs/file"), "not downloaded\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-qm", "Add docs");
+    if (reset) {
+      await writeFile(join(repo, "docs/file"), "newer\n");
+      git(repo, "commit", "-qam", "Edit docs");
+    }
+    git(repo, "sparse-checkout", "set", "src");
+    if (reset) git(repo, "reset", "--soft", "HEAD~1");
+    // A partial clone does not have this object.
+    const oid = git(repo, "rev-parse", "HEAD:docs/file");
+    await rm(join(repo, ".git/objects", oid.slice(0, 2), oid.slice(2)));
 
-  const batch = await f.cli([finding, "Other path"], {
-    async runCodex(args, output) {
-      if (output!.command !== "verify-fix") return f.codex(args, output);
-      return reportVerification(output!, "fixed");
-    },
-  });
-  expect(batch.exitCode, batch.stderr).toBe(0);
-  expect(git(repo, "status", "--porcelain")).toBe("M value");
-});
+    const batch = await f.cli([finding, "Other path"], {
+      async runCodex(args, output) {
+        if (output!.command !== "verify-fix") return f.codex(args, output);
+        return reportVerification(output!, "fixed");
+      },
+    });
+    expect(batch.exitCode, batch.stderr).toBe(0);
+    expect(git(repo, "status", "--porcelain")).toBe(status);
+  },
+);
 
 test.each([true, false])(
   "multi-pass compares hydrated LFS assets by identity (publish=%p)",

@@ -12520,31 +12520,53 @@ async function sparseFiles(
   dependencies: CliDependencies,
   environment: NodeJS.ProcessEnv,
 ) {
-  const entries = await dependencies.runRepositoryCommand(
-    "git",
-    [
-      // Git then ignores the flag of files that are present.
-      ...["-c", "core.sparseCheckout=true"],
-      ...["-c", "core.quotePath=true"],
-      ...["ls-files", "-t", "--stage", "--full-name"],
-    ],
-    repository,
-    { trim: false },
+  const git = (args: string[]) =>
+    dependencies.runRepositoryCommand(
+      "git",
+      ["-c", "core.quotePath=true", ...args],
+      repository,
+      { trim: false },
+    );
+  const entries = await git([
+    // Git then ignores the flag of files that are present.
+    ...["-c", "core.sparseCheckout=true"],
+    ...["ls-files", "-t", "--stage", "--full-name"],
+  ]);
+  const files = new Map(
+    [...entries.matchAll(/^S (\d+) (\w+) 0\t(.+)$/gmu)].map(
+      ([, mode, oid, path]) => [path!, { mode: mode!, oid: oid! }],
+    ),
   );
-  const files = [...entries.matchAll(/^S (\d+) (\w+) 0\t(.+)$/gmu)];
-  if (!files.length) return new Set<string>();
+  if (!files.size) return new Set<string>();
+  // Snapshots start from HEAD, so use its version of files with staged changes.
+  if (await hasGitHead(git)) {
+    const staged = await git([
+      "diff-index",
+      "--cached",
+      "--no-abbrev",
+      "--no-renames",
+      "HEAD",
+    ]);
+    for (const [, mode, oid, path] of staged.matchAll(
+      /^:(\d+) \d+ (\w+) \w+ \w\t(.+)$/gmu,
+    ))
+      if (files.has(path!)) files.set(path!, { mode: mode!, oid: oid! });
+  }
   // A partial clone may lack their contents, so the models cannot get them.
   const objects = await dependencies.runRepositoryCommand(
     "git",
     ["cat-file", "--batch-check=%(objectname)"],
     repository,
-    { environment, input: files.map(([, , oid]) => oid + "\n").join("") },
+    {
+      environment,
+      input: [...files.values()].map(({ oid }) => oid + "\n").join(""),
+    },
   );
   const available = new Set(objects.split("\n"));
   return new Set(
-    files
-      .filter(([, mode, oid]) => mode === "160000" || available.has(oid!))
-      .map(([, , , path]) => path!),
+    [...files]
+      .filter(([, { mode, oid }]) => mode === "160000" || available.has(oid))
+      .map(([path]) => path),
   );
 }
 
