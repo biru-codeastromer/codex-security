@@ -634,6 +634,60 @@ test("Maven's leading numbers order releases with unsupported qualifiers", () =>
   expect(affected("1190", ...reopened, { fixed: "1186.v3c" })).toBe(false);
 });
 
+test("Maven ranges order only the latest reached group of releases", () => {
+  type Event =
+    { introduced: string } | { fixed: string } | { last_affected: string };
+  const timeline: Event[] = [
+    { introduced: "0" },
+    { fixed: "1184.v1a" },
+    { introduced: "1184.v1b" },
+    { fixed: "1184.v2a" },
+    { introduced: "1185" },
+    { fixed: "1186.v3c" },
+  ];
+  for (const events of [timeline, timeline.toReversed()]) {
+    const entry = ecosystemRange(events);
+    expect(affectedByOsvEntry("Maven", "1183", entry)).toBe(true);
+    expect(affectedByOsvEntry("Maven", "1184.1", entry)).toBeUndefined();
+    expect(affectedByOsvEntry("Maven", "1185", entry)).toBe(true);
+    expect(affectedByOsvEntry("Maven", "1190", entry)).toBe(false);
+  }
+  const cases: [Event[], boolean | undefined][] = [
+    [
+      [
+        { introduced: "1184-rc1-hash" },
+        { fixed: "1184-rc2" },
+        { introduced: "1184-sp" },
+      ],
+      true,
+    ],
+    [
+      [
+        { introduced: "1184-alpha" },
+        { fixed: "1184-beta1-hash" },
+        { introduced: "1184-rc1" },
+        { fixed: "1184-sp" },
+      ],
+      false,
+    ],
+    [
+      [
+        { introduced: "1184.v1a" },
+        { last_affected: "1184.v1a" },
+        { introduced: "1184.v2b" },
+        { last_affected: "1184.v2b" },
+      ],
+      false,
+    ],
+    [[{ introduced: "1184.v1a" }, { fixed: "1184.v1a" }], undefined],
+  ];
+  for (const [events, expected] of cases)
+    for (const order of [events, events.toReversed()])
+      expect(affectedByOsvEntry("Maven", "1190", ecosystemRange(order))).toBe(
+        expected,
+      );
+});
+
 test.each([
   ["NuGet", "12.0.3", "13.0.1", true],
   ["NuGet", "13.0.3", "13.0.1", false],

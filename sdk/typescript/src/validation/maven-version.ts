@@ -1,7 +1,7 @@
 import { comparePythonVersions } from "./python-version.js";
 
-// Dotted numeric core with at most one qualifier, such as Final, jre8 or M1.
-const release = /^\d+(?:\.\d+)*(?:([.-]?)([A-Za-z]+)(?:([.-]?)(\d+))?)?$/u;
+// At most one qualifier after the dotted numeric core, such as Final, jre8 or M1.
+const suffix = /^(?:([.-]?)([A-Za-z]+)(?:([.-]?)(\d+))?)?$/u;
 // Stop only at a qualifier or the end. Empty dotted components and non-ASCII
 // digits can extend Maven's numeric core beyond what we can parse.
 const leadingNumbers = /^\d+(?:\.\d+)*(?=$|-|\.?[A-Za-z])/u;
@@ -16,8 +16,8 @@ const aliases = new Map([
   ["release", ""],
 ]);
 
-function parse(version: string) {
-  const parts = release.exec(version);
+function parseQualifier(text: string) {
+  const parts = suffix.exec(text);
   if (!parts) return;
   const [, prefix, label, separator, digits] = parts;
   let qualifier = label?.toLowerCase() ?? "";
@@ -47,6 +47,15 @@ function numbers(version: string) {
   return leadingNumbers.exec(version)?.[0];
 }
 
+export function mavenVersionParts(version: string) {
+  const numeric = numbers(version);
+  if (numeric)
+    return {
+      numeric,
+      qualifier: parseQualifier(version.slice(numeric.length)),
+    };
+}
+
 export function compareMavenVersions(left: string, right: string) {
   const x = numbers(left);
   const y = numbers(right);
@@ -56,8 +65,8 @@ export function compareMavenVersions(left: string, right: string) {
   // as in the Jenkins releases 1183.v774b_0b_0a_a_451 and 1184.v85d16b_d851b_3.
   const numeric = comparePythonVersions(x, y);
   if (numeric !== 0 || left === right) return numeric;
-  const a = parse(left);
-  const b = parse(right);
+  const a = parseQualifier(left.slice(x.length));
+  const b = parseQualifier(right.slice(y.length));
   if (!a || !b) return;
   if (a.rank !== b.rank) return a.rank - b.rank;
   if (a.qualifier !== b.qualifier) return a.qualifier < b.qualifier ? -1 : 1;
