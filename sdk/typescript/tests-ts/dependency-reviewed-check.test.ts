@@ -1382,6 +1382,7 @@ function deploymentFor(
 }
 
 test("deployment and caller access must cover this workload and selected build", async () => {
+  const longVersion = `1.0.0-${"a".repeat(300)}`;
   await using f = await fixture({
     "package-lock.json": JSON.stringify({
       packages: {
@@ -1421,8 +1422,9 @@ importers:
 +--- test:fixture-parser:1.0.0 (n)
 \\--- test:fixture-parser:1.0.0 FAILED
 `,
+    "long/gradle-dependencies.txt": `test:fixture-parser:${longVersion} -> 4.2.1\n`,
     "maven-tree.txt": `+- test:helper:jar:1.0.0:compile
-|  \\- (test:fixture-parser:jar:1.0.0:compile - version managed from 0.9; omitted for conflict with 4.2.2)
+|  \\- (test:fixture-parser:jar:1.0.0:compile - version managed from ${longVersion}; omitted for conflict with 4.2.2)
 \\- test:fixture-parser:jar:linux-x86_64:4.2.2:runtime
 `,
     "importer/pnpm-lock.yaml":
@@ -1504,6 +1506,13 @@ dependencies:
     ["gradle.lockfile", 2, "Maven", "4.0.8", "test:fixture-parser"],
     ["gradle-dependencies.txt", 2, "Maven", "4.2.1", "test:fixture-parser"],
     ["gradle-dependencies.txt", 6, "Maven", "4.2.1", "test:fixture-parser"],
+    [
+      "long/gradle-dependencies.txt",
+      1,
+      "Maven",
+      "4.2.1",
+      "test:fixture-parser",
+    ],
     ["maven-tree.txt", 2, "Maven", "4.2.2", "test:fixture-parser"],
     ["maven-tree.txt", 3, "Maven", "4.2.2", "test:fixture-parser"],
   ] as const) {

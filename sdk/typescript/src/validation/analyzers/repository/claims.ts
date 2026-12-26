@@ -271,10 +271,13 @@ function packageVersions(pkg: { name: string; ecosystem?: string }) {
     String.raw`^"?${name.source}@.*:\r?\n[ \t]+version:?[ \t]+["']?([^\s"']+)`,
     name.flags + "gm",
   );
+  // Stop at the next copy of the name, so long lines are read only once.
+  const until = (excluded: string) =>
+    String.raw`(?:(?!${name.source})[^${excluded}])*`;
   // Gradle prints `requested -> selected`, and marks what it did not resolve.
-  const requested = String.raw`(${name.source})(?::(?:\{[^{}\n]{0,200}\}|[^\s{}]{1,200}))?[ \t]+`;
+  const requested = String.raw`(${name.source})(?::(?:\{[^{}\n]*\}|${until(String.raw`\s{}`)}))?[ \t]+`;
   const unresolved = new RegExp(
-    String.raw`${requested}(?:->[ \t]+\S{1,200}[ \t]+)?(?:\(n\)|FAILED\b)`,
+    String.raw`${requested}(?:->[ \t]+\S+[ \t]+)?(?:\(n\)|FAILED\b)`,
     name.flags + "g",
   );
   const gradle = new RegExp(
@@ -283,8 +286,8 @@ function packageVersions(pkg: { name: string; ecosystem?: string }) {
   );
   // Maven prints `type:version:scope`. A conflict names the selected version.
   const maven = new RegExp(
-    String.raw`(${name.source})(?::[\w.-]{1,200}){1,2}:([^\s:]{1,200}):(?:compile|provided|runtime|system|test)\b` +
-      String.raw`(?:[^()\n]{0,200} omitted for conflict with ([^\s;)]+))?`,
+    String.raw`(${name.source})(?::[\w.-]+){1,2}:([^\s:]+):(?:compile|provided|runtime|system|test)\b` +
+      String.raw`(?:${until(String.raw`()\n`)} omitted for conflict with ([^\s;)]+))?`,
     name.flags + "g",
   );
   return (quote: string, path?: string) => {
