@@ -39,6 +39,7 @@ import {
 } from "node:child_process";
 import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID, type Hash } from "node:crypto";
+import { jsonLines } from "./json-lines.js";
 import { shortArchivePrefix } from "./scan-archive-path.js";
 import {
   chmodSync,
@@ -90,7 +91,6 @@ import {
   win32,
 } from "node:path";
 import { promisify } from "node:util";
-import { createInterface } from "node:readline";
 import type { Duplex } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { crc32 } from "node:zlib";
@@ -3211,7 +3211,7 @@ export function openCodexStdio(
   signal?: AbortSignal,
   onDiagnostic?: (chunk: string) => void,
 ) {
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const lines = jsonLines(child.stdout);
   const errors: { process?: Error; input?: Error; stderr: string } = {
     stderr: "",
   };

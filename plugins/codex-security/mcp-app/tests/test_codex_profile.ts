@@ -123,7 +123,7 @@ async function fixture(mode = "success") {
       process.exit(0);
     }
     if (process.env.PROFILE_TEST_MODE === "wait") process.on("SIGTERM", () => {});
-    emit({ type: "thread.started", thread_id: args.includes("resume") ? args.at(-1) : "fixture-thread", native_field: "preserved" });
+    emit({ type: "thread.started", thread_id: args.includes("resume") ? args.at(-1) : "fixture-thread", native_field: "preserved\u2028\u2029" });
     if (process.env.PROFILE_TEST_MODE === "turn_failed") {
       emit({ type: "turn.failed", error: { message: "synthetic token=fixture-secret: upstream turn failure" } });
       process.exit(0);
@@ -223,7 +223,7 @@ test("native profile turns preserve settings, JSON events, schema cleanup, and r
     assert.deepEqual(received[0], {
       type: "thread.started",
       thread_id: "fixture-thread",
-      native_field: "preserved",
+      native_field: "preserved\u2028\u2029",
     });
     assert.equal(thread.id, "fixture-thread");
     assert.deepEqual(received.at(-1), {

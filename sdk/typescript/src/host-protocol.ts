@@ -2,6 +2,7 @@ import { createInterface } from "node:readline";
 import { isErrored, type Readable, Transform, Writable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { z } from "zod";
+import { escapeLineSeparators } from "./json-lines.js";
 
 const rpcId = z.union([z.string(), z.int()]);
 const envelope = z.strictObject({ jsonrpc: z.literal("2.0") });
@@ -118,7 +119,9 @@ export async function runHostProtocol(
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const decode = (chunk?: Buffer) => {
     try {
-      return decoder.decode(chunk, { stream: chunk !== undefined });
+      return escapeLineSeparators(
+        decoder.decode(chunk, { stream: chunk !== undefined }),
+      );
     } catch {
       fail(-32700, "Invalid UTF-8.");
       return "";

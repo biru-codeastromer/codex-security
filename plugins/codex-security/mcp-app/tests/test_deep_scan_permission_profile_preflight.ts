@@ -757,7 +757,7 @@ test(async function testDirectScanSession() {
         {
           path: {
             type: "path",
-            path: path.resolve("synthetic", "private [home]"),
+            path: path.resolve("synthetic", "private\u2028[home]"),
           },
           access: "deny",
         },

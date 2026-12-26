@@ -7,6 +7,11 @@ export function isPermissionProfileFallbackWarning(
   profileId: string,
 ): boolean;
 
+/** Read newline-delimited JSON without splitting records inside their strings. */
+export function jsonLines(
+  input: import("node:stream").Readable,
+): import("node:readline").Interface;
+
 export function profileConfigOverrides(
   config: Record<string, unknown>,
 ): string[];

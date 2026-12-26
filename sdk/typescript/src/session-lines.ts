@@ -1,9 +1,9 @@
 import { createReadStream } from "node:fs";
 import zlib from "node:zlib";
-import { createInterface } from "node:readline";
 import { pipeline, type Transform } from "node:stream";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { jsonLines } from "./json-lines.js";
 import { bundledPluginRoot } from "./runtime.js";
 import { parseJson } from "./value.js";
 import { asRecord } from "./record.js";
@@ -26,7 +26,7 @@ export async function* sessionLines(
   const file = createReadStream(path);
   const stream =
     decompressor !== null ? pipeline(file, decompressor, () => {}) : file;
-  const lines = createInterface({ input: stream, crlfDelay: Infinity });
+  const lines = jsonLines(stream);
   try {
     yield* lines;
   } catch (error) {

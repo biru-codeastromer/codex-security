@@ -2083,12 +2083,12 @@ test.each(["invalid", "truncated", "valid"])(
     if (variant === "truncated") input.end();
     else {
       input.write(Buffer.from([variant === "valid" ? 0xa9 : 0xff]));
-      input.write('","method":"run","params":{}}\r\n');
+      input.write('\u2028","method":"run","params":{}}\r\n');
     }
     expect(await finished).toBe(variant === "valid" ? 0 : 2);
     expect(run).toHaveBeenCalledTimes(variant === "valid" ? 1 : 0);
     expect(JSON.parse(output.text())).toMatchObject(
-      variant === "valid" ? { id: "é" } : { error: { code: -32700 } },
+      variant === "valid" ? { id: "é\u2028" } : { error: { code: -32700 } },
     );
     input.destroy();
   },

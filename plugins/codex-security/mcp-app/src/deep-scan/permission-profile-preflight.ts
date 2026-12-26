@@ -9,7 +9,7 @@ import type { JsonObject as JsonRecord } from "../types.js";
 import type { CyberAccessProgram } from "@openai/codex-sdk";
 import { asRecord as record } from "../record.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createInterface, type Interface } from "node:readline";
+import type { Interface } from "node:readline";
 import { createReadStream } from "node:fs";
 import { open } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -18,6 +18,7 @@ import { DeepScanNonRetryableError, parentPolicyRefusal } from "./errors.js";
 import { executablePathForSpawn } from "../executable-path.js";
 import {
   isPermissionProfileFallbackWarning,
+  jsonLines,
   profileConfigOverrides,
 } from "../../../scripts/codex_profile.mjs";
 
@@ -345,7 +346,7 @@ export async function prepareCliDeepScanSession(
     });
     let permissionProfile: unknown;
     const input = createReadStream(thread.path, { encoding: "utf8" });
-    const lines = createInterface({ input, crlfDelay: Infinity });
+    const lines = jsonLines(input);
     try {
       for await (const line of lines) {
         if (!line.trim()) continue;
@@ -627,10 +628,7 @@ class AppServerPreflightClient {
       });
     });
     this.child.stderr.on("data", (chunk) => this.stderr.push(chunk));
-    this.stdoutLines = createInterface({
-      input: this.child.stdout,
-      crlfDelay: Infinity,
-    });
+    this.stdoutLines = jsonLines(this.child.stdout);
     this.stdoutLines.on("line", (line) => this.consumeStdoutLine(line));
     this.stdoutLines.on("error", this.onStdioError);
     this.child.stdin.on("error", this.onStdioError);

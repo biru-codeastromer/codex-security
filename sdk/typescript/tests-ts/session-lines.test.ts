@@ -16,6 +16,20 @@ test("the session reader returns lines from every concatenated frame", async () 
   expect(await Array.fromAsync(sessionLines(path))).toEqual([line, line]);
 });
 
+test.each(["rollout.jsonl", "rollout.jsonl.zst"])(
+  "keeps Unicode line separators inside one event of %s",
+  async (name) => {
+    const path = join(await temporaryDirectory(), name);
+    const events = ["before\u2028after", "before\u2029after"];
+    const log = Buffer.from(
+      events.map((e) => JSON.stringify(e) + "\n").join(""),
+    );
+    await writeFile(path, name.endsWith(".zst") ? zstdCompressSync(log) : log);
+    const lines = await Array.fromAsync(sessionLines(path));
+    expect(lines.map((value) => JSON.parse(value))).toEqual(events);
+  },
+);
+
 test("portable decoder streams native level-3 rollouts larger than 32 MiB", async () => {
   const path = join(await temporaryDirectory(), "large.jsonl.zst");
   const repetitions = Math.ceil((33 * 1024 * 1024) / (line.length + 1));

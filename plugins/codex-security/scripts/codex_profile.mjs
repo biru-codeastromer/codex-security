@@ -3,6 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { pipeline, Transform } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
 
 // Native startup needs provider identity and auth selection, while exec reads
 // the full provider configuration from its private profile file.
@@ -200,6 +202,32 @@ function toml(value) {
   throw new Error("Codex config overrides must contain finite TOML values");
 }
 
+// Read newline-delimited JSON without splitting records inside their strings.
+// JSON allows U+2028 and U+2029 there. Since Node 24, readline ends a line at them.
+export function jsonLines(input) {
+  const decoder = new StringDecoder("utf8");
+  const escaped = new Transform({
+    encoding: "utf8",
+    transform(chunk, _encoding, done) {
+      const text = decoder
+        .write(chunk)
+        .replace(/[\u2028\u2029]/gu, (separator) =>
+          separator === "\u2028" ? "\\u2028" : "\\u2029",
+        );
+      done(null, text);
+    },
+    flush(done) {
+      done(null, decoder.end());
+    },
+  });
+  const lines = createInterface({
+    input: pipeline(input, escaped, () => {}),
+    crlfDelay: Infinity,
+  });
+  // Unread output must not keep the child process's pipe open.
+  return lines.once("close", () => escaped.resume());
+}
+
 async function* execute(options, args, input, signal) {
   const env = { ...(options.env ?? process.env) };
   env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE ||= "codex_sdk_ts";
@@ -222,7 +250,7 @@ async function* execute(options, args, input, signal) {
   });
   const stderr = [];
   child.stderr.on("data", (chunk) => stderr.push(chunk));
-  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const lines = jsonLines(child.stdout);
   const running = () => child.exitCode === null && child.signalCode === null;
   // spawn sends SIGTERM on abort. Escalate even if the child stops emitting events.
   let force;
